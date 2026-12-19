@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Council Invoice Triage · Verify Before Payment</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">£</div>
+      <div>
+        <h1>Council Invoice Triage</h1>
+        <p class="subtitle">Structured extraction, arithmetic verification &amp; duplicate payment guard</p>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <span id="engineStatusBadge" class="pill pill-neutral" title="Active extraction engine">Checking engine…</span>
+      <button id="aiSettingsBtn" type="button" class="btn btn-secondary btn-sm">AI Key Settings</button>
+      <a href="/api/invoices/export?format=csv&scope=approved" class="btn btn-secondary btn-sm">Export Approved CSV</a>
+      <a href="/api/invoices/export?format=json&scope=approved" class="btn btn-secondary btn-sm">Export Approved JSON</a>
+    </div>
+  </header>
+
+  <section id="aiSettingsPanel" class="settings-drawer hidden" aria-label="Optional AI Key Settings">
+    <div class="settings-inner">
+      <div>
+        <strong>Optional Session AI Vision Keys</strong>
+        <p class="muted">
+          If no server API key is set in <code>.env</code>, the tool uses local PDF + Tesseract OCR extraction.
+          You can optionally enter a temporary key here (stored only in browser <code>sessionStorage</code>) to test Gemini or OpenAI Vision.
+        </p>
+      </div>
+      <div class="settings-fields">
+        <label>
+          Gemini API Key
+          <input id="geminiKeyInput" type="password" placeholder="AIza…" autocomplete="off" />
+        </label>
+        <label>
+          OpenAI API Key
+          <input id="openaiKeyInput" type="password" placeholder="sk-…" autocomplete="off" />
+        </label>
+        <div class="settings-btns">
+          <button id="saveKeysBtn" type="button" class="btn btn-primary btn-sm">Save for Session</button>
+          <button id="clearKeysBtn" type="button" class="btn btn-secondary btn-sm">Clear</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <main class="container">
+    <section class="stats-bar" aria-label="Invoice queue summary">
+      <div class="stat-card">
+        <span class="stat-label">Total Processed</span>
+        <strong id="statTotal">0</strong>
+      </div>
+      <div class="stat-card stat-safe">
+        <span class="stat-label">Safe to Approve</span>
+        <strong id="statSafe">0</strong>
+      </div>
+      <div class="stat-card stat-warn">
+        <span class="stat-label">Needs Human Look</span>
+        <strong id="statReview">0</strong>
+      </div>
+      <div class="stat-card stat-bad">
+        <span class="stat-label">Blocked / Hold</span>
+        <strong id="statBlocked">0</strong>
+      </div>
+      <div class="stat-card stat-approved">
+        <span class="stat-label">Approved for Payment</span>
+        <strong id="statApproved">0</strong>
+      </div>
+    </section>
+
+    <section class="upload-card" aria-label="Upload invoice">
+      <form id="uploadForm" class="upload-form">
+        <label id="dropZone" class="dropzone" for="fileInput">
+          <input id="fileInput" type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" />
+          <span class="dropzone-title">Drop supplier invoice (PDF, PNG, JPG, WEBP) or click to browse</span>
+          <span id="selectedFileName" class="dropzone-sub">Max 15 MB · Digital PDFs and scanned documents supported</span>
+        </label>
+        <div class="upload-controls">
+          <label class="clerk-label">
+            Clerk Name
+            <input id="clerkNameInput" type="text" value="Accounts Clerk" maxlength="60" />
+          </label>
+          <button id="uploadBtn" type="submit" class="btn btn-primary">Extract &amp; Verify Invoice</button>
+        </div>
+      </form>
+      <div id="uploadFeedback" class="feedback hidden" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="workbench">
+      <aside class="queue-panel" aria-label="Invoice queue">
+        <div class="panel-header">
+          <h2>Invoice Queue</h2>
+          <input id="searchInput" type="search" placeholder="Search vendor or inv #" aria-label="Search invoices" />
+        </div>
+        <div class="filter-tabs" role="tablist">
+          <button type="button" class="tab active" data-filter="all">All</button>
+          <button type="button" class="tab" data-filter="attention">Attention</button>
+          <button type="button" class="tab" data-filter="safe">Safe</button>
+          <button type="button" class="tab" data-filter="approved">Approved</button>
+          <button type="button" class="tab" data-filter="rejected">Rejected</button>
+        </div>
+        <ul id="invoiceList" class="invoice-list">
+          <li class="empty-state">No invoices uploaded yet.</li>
+        </ul>
+      </aside>
+
+      <section class="detail-panel" aria-label="Invoice verification detail">
+        <div id="emptyDetail" class="empty-detail">
+          <h3>Select or upload an invoice</h3>
+          <p>
+            Uploaded invoices are parsed into structured fields and checked for arithmetic errors,
+            missing Purchase Orders, invalid dates, and duplicate payment risk.
+          </p>
+        </div>
+
+        <div id="detailContent" class="hidden">
+          <div id="verdictBanner" class="verdict-banner">
+            <div>
+              <div class="verdict-top">
+                <span id="verdictBadge" class="verdict-badge">VERDICT</span>
+                <span id="decisionBadge" class="pill">PENDING</span>
+                <span id="engineMeta" class="pill pill-neutral"></span>
+              </div>
+              <p id="verdictSummary" class="verdict-summary"></p>
+            </div>
+            <div class="verdict-score">
+              <span class="muted">Risk Score</span>
+              <strong id="riskScore">0/100</strong>
+            </div>
+          </div>
+
+          <div id="duplicateAlert" class="duplicate-alert hidden"></div>
+
+          <div class="checks-section">
+            <h3>Verification Checks</h3>
+            <ul id="checksList" class="checks-list"></ul>
+          </div>
+
+          <div class="split-view">
+            <div class="doc-pane">
+              <div class="pane-tabs">
+                <button type="button" id="showPreviewBtn" class="pane-tab active">Document Preview</button>
+                <button type="button" id="showRawTextBtn" class="pane-tab">Extracted Raw Text</button>
+              </div>
+              <div id="previewContainer" class="preview-box"></div>
+              <pre id="rawTextContainer" class="raw-text-box hidden"></pre>
+            </div>
+
+            <div class="form-pane">
+              <div class="pane-header">
+                <h3>Extracted Fields (Editable)</h3>
+                <span class="muted">Edit any field and click Re-Verify</span>
+              </div>
+
+              <form id="verifyForm">
+                <div class="form-grid">
+                  <label>
+                    <span>Vendor Name <em id="conf-vendorName" class="conf-tag"></em></span>
+                    <input name="vendorName" id="fVendorName" type="text" />
+                  </label>
+                  <label>
+                    <span>Invoice Number <em id="conf-invoiceNumber" class="conf-tag"></em></span>
+                    <input name="invoiceNumber" id="fInvoiceNumber" type="text" />
+                  </label>
+                  <label>
+                    <span>PO Number <em id="conf-poNumber" class="conf-tag"></em></span>
+                    <input name="poNumber" id="fPoNumber" type="text" placeholder="e.g. PO-2026-104" />
+                  </label>
+                  <label>
+                    <span>Currency</span>
+                    <select name="currency" id="fCurrency">
+                      <option value="GBP">GBP (£)</option>
+                      <option value="USD">USD ($)</option>
+                      <option value="EUR">EUR (€)</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Invoice Date <em id="conf-invoiceDate" class="conf-tag"></em></span>
+                    <input name="invoiceDate" id="fInvoiceDate" type="date" />
+                  </label>
+                  <label>
+                    <span>Due Date <em id="conf-dueDate" class="conf-tag"></em></span>
+                    <input name="dueDate" id="fDueDate" type="date" />
+                  </label>
+                  <label>
+                    <span>Subtotal <em id="conf-subtotal" class="conf-tag"></em></span>
+                    <input name="subtotal" id="fSubtotal" type="number" step="0.01" />
+                  </label>
+                  <label>
+                    <span>Tax / VAT <em id="conf-taxAmount" class="conf-tag"></em></span>
+                    <input name="taxAmount" id="fTaxAmount" type="number" step="0.01" />
+                  </label>
+                  <label>
+                    <span>Total Amount <em id="conf-totalAmount" class="conf-tag"></em></span>
+                    <input name="totalAmount" id="fTotalAmount" type="number" step="0.01" />
+                  </label>
+                </div>
+
+                <div class="line-items-header">
+                  <span>Line Items <em id="conf-lineItems" class="conf-tag"></em></span>
+                  <div class="line-items-meta">
+                    <span id="liveLineSum" class="muted">Sum: 0.00</span>
+                    <button id="addLineItemBtn" type="button" class="btn btn-secondary btn-xs">+ Add Line</button>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table class="line-table">
+                    <thead>
+                      <tr>
+                        <th>Description</th>
+                        <th>Qty</th>
+                        <th>Unit Price</th>
+                        <th>Line Total</th>
+                        <th></th>
+                      </tr>
+                    </thead>
+                    <tbody id="lineItemsBody"></tbody>
+                  </table>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" id="reverifyBtn" class="btn btn-secondary">Save &amp; Re-Verify Checks</button>
+                </div>
+              </form>
+
+              <div class="decision-box">
+                <h3>Clerk Payment Decision</h3>
+                <label class="notes-label">
+                  Review Notes (required if overriding a Blocked invoice)
+                  <textarea id="decisionNotes" rows="2" placeholder="Optional note for audit log (or override justification)…"></textarea>
+                </label>
+                <div id="overrideRow" class="override-row hidden">
+                  <label class="checkbox-label">
+                    <input id="overrideBlockedCheck" type="checkbox" />
+                    I have manually verified the source document and confirm overriding this BLOCKED warning.
+                  </label>
+                </div>
+                <div class="decision-buttons">
+                  <button id="approveBtn" type="button" class="btn btn-good">Approve for Payment</button>
+                  <button id="flagBtn" type="button" class="btn btn-warn">Flag for Investigation</button>
+                  <button id="rejectBtn" type="button" class="btn btn-bad">Reject / Duplicate</button>
+                  <button id="deleteBtn" type="button" class="btn btn-ghost">Delete</button>
+                </div>
+                <div id="decisionFeedback" class="feedback hidden"></div>
+              </div>
+
+              <div class="audit-box">
+                <h4>Audit Trail</h4>
+                <ul id="auditList" class="audit-list"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
+

@@ -1,0 +1,27 @@
+{
+  "name": "smartdocs-invoice-triage",
+  "version": "1.0.0",
+  "description": "City council invoice extraction, verification, and duplicate-payment prevention tool",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js",
+    "generate-samples": "node scripts/generate-samples.js",
+    "verify-samples": "node scripts/verify-samples.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "multer": "^2.5.0",
+    "pdf-parse": "^1.1.1",
+    "sql.js": "^1.12.0",
+    "tesseract.js": "^5.1.1"
+  },
+  "devDependencies": {
+    "pdfkit": "^0.16.0",
+    "pngjs": "^7.0.0"
+  }
+}
